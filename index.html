@@ -296,30 +296,45 @@ let db=null,ref=null,writing=false,dirty=false,timer=0;
 function setSync(t){$('sync').textContent=t}
 function save(){if(!pid)return;S.updatedAt=Date.now();try{localStorage.setItem(KEY+':'+pid,JSON.stringify(S))}catch(e){}dirty=true;clearTimeout(timer);timer=setTimeout(push,1200)}
 async function push(){if(!ref||writing||!dirty)return;writing=true;dirty=false;setSync('저장 중…');
- try{await ref.set(JSON.parse(JSON.stringify(S)));setSync('모든 기기에 저장됨')}
+ try{await ref.set(JSON.parse(JSON.stringify(S)));setSync(FIREBASE_CONFIG?'클라우드에 저장됨':'모든 기기에 저장됨')}
  catch(e){setSync(e&&e.code==='quota_exceeded'?'저장 공간이 가득 찼어요':'이 기기에만 저장됨');if(e&&e.code==='unavailable')dirty=true}
  writing=false;if(dirty)timer=setTimeout(push,1500)}
 let uid=null,pref=null,pdirty=false,pwriting=false;
-const docPath=id=>'data/users/'+uid+'/'+(id==='p1'?'state':'state-'+id);
+let paths=null;const docPath=id=>paths.state(id);
+/* ===== Firebase: 아래 null을 firebaseConfig 객체로 바꾸세요 ===== */
+const FIREBASE_CONFIG={apiKey:"AIzaSyAR7Nk_MVepD-z6_z96WQMP8sr3kAREZss",authDomain:"forever-92.firebaseapp.com",projectId:"forever-92",storageBucket:"forever-92.firebasestorage.app",messagingSenderId:"217995633379",appId:"1:217995633379:web:2b42a2f2fb36a0b222dbd6"};
+const FB_VER='10.12.2',CKEY='gu-family-code';
+let fcode='';
+(function captureCode(){try{const m=/^#k=([A-Za-z0-9_-]{24,})$/.exec(location.hash);if(m){localStorage.setItem(CKEY,m[1]);history.replaceState(null,'',location.pathname+location.search)}fcode=localStorage.getItem(CKEY)||''}catch(e){}})();
+async function connectFirebase(){const A=await import('https://www.gstatic.com/firebasejs/'+FB_VER+'/firebase-app.js'),F=await import('https://www.gstatic.com/firebasejs/'+FB_VER+'/firebase-firestore.js');
+ const fs=F.getFirestore(A.initializeApp(FIREBASE_CONFIG));
+ db={doc:p=>{const d=F.doc(fs,p);return {get:async()=>{const x=await F.getDoc(d);return {exists:x.exists(),data:()=>x.data()}},set:v=>F.setDoc(d,v),delete:()=>F.deleteDoc(d)}}};
+ paths={profiles:'spaces/'+fcode+'/meta/profiles',state:id=>'spaces/'+fcode+'/states/'+id}}
 function saveProfiles(){P.updatedAt=Date.now();try{localStorage.setItem(PKEY,JSON.stringify(P))}catch(e){}pdirty=true;pushProfiles()}
 async function pushProfiles(){if(!pref||pwriting||!pdirty)return;pwriting=true;pdirty=false;try{await pref.set(JSON.parse(JSON.stringify(P)))}catch(e){}pwriting=false;if(pdirty)setTimeout(pushProfiles,1500)}
-async function pullState(){if(!db||!uid||!pid)return;const want=pid;ref=db.doc(docPath(want));
+async function pullState(){if(!db||!paths||!pid)return;const want=pid;ref=db.doc(docPath(want));
  try{const snap=await ref.get();if(want!==pid)return;const remote=snap.exists?snap.data():null;
   if(remote&&remote.v&&(remote.updatedAt||0)>(S.updatedAt||0)){S=merge(JSON.parse(JSON.stringify(remote)));try{localStorage.setItem(KEY+':'+pid,JSON.stringify(S))}catch(e){}session=null;if(view!=='profiles')render()}
   else if(S.updatedAt){dirty=true;push()}
-  setSync('모든 기기에 저장됨')}catch(e){setSync('이 기기에만 저장됨')}}
+  setSync(FIREBASE_CONFIG?'클라우드에 저장됨':'모든 기기에 저장됨')}catch(e){setSync('이 기기에만 저장됨')}}
 function openProfile(id){stopSpeak();clearTimeout(timer);if(dirty)push();pid=id;P.last=id;try{localStorage.setItem(PKEY,JSON.stringify(P))}catch(e){}
  S=fresh();try{const l=JSON.parse(localStorage.getItem(KEY+':'+id));if(l&&l.v)S=merge(l)}catch(e){}
  ref=null;dirty=false;session=null;view='study';weakUnit='all';listUnit=1;render();pullState()}
+async function syncAll(){pref=db.doc(paths.profiles);const ps=await pref.get();const rp=ps.exists?ps.data():null;
+ if(rp&&rp.list&&rp.list.length&&(rp.updatedAt||0)>(P.updatedAt||0)){const freshDev=!P.updatedAt;P=JSON.parse(JSON.stringify(rp));try{localStorage.setItem(PKEY,JSON.stringify(P))}catch(e){}if(!P.list.find(p=>p.id===pid)||(freshDev&&P.list.length>1)){pid=null;view='profiles';render()}else if(view==='profiles')render()}
+ else{pdirty=true;pushProfiles()}
+ setSync(FIREBASE_CONFIG?'클라우드에 저장됨':'모든 기기에 저장됨');await pullState()}
 async function connect(){
- if(!window.claude||!window.claude.use){setSync('이 기기에만 저장됨');return}
+ if(FIREBASE_CONFIG&&FIREBASE_CONFIG.apiKey){
+  if(!fcode){setSync('가족 코드 없음 · 이 기기에만 저장');return}
+  try{await connectFirebase();await syncAll();return}catch(e){console.warn(e);db=null;paths=null;setSync('클라우드 연결 실패 · 이 기기에만 저장');}
+ }
+ if(!window.claude||!window.claude.use){if(!FIREBASE_CONFIG)setSync('이 기기에만 저장됨');return}
  const to=setTimeout(()=>setSync('이 기기에만 저장됨 (연결 대기 중)'),10000);
  try{db=await window.claude.use('db');const user=await window.claude.use('user');uid=user?await user.id():null;
   if(!db||!uid){clearTimeout(to);setSync('이 기기에만 저장됨');return}
-  pref=db.doc('data/users/'+uid+'/profiles');const ps=await pref.get();clearTimeout(to);const rp=ps.exists?ps.data():null;
-  if(rp&&rp.list&&rp.list.length&&(rp.updatedAt||0)>(P.updatedAt||0)){P=JSON.parse(JSON.stringify(rp));try{localStorage.setItem(PKEY,JSON.stringify(P))}catch(e){}if(view==='profiles'||!P.list.find(p=>p.id===pid))render()}
-  else if(P.updatedAt){pdirty=true;pushProfiles()}
-  setSync('모든 기기에 저장됨');await pullState()}
+  paths={profiles:'data/users/'+uid+'/profiles',state:id=>'data/users/'+uid+'/'+(id==='p1'?'state':'state-'+id)};
+  clearTimeout(to);await syncAll()}
  catch(e){clearTimeout(to);setSync('이 기기에만 저장됨')}}
 /* ---------- speech ---------- */
 let tts=null,voices=[],speakingId=null,stopFlag=false;
@@ -400,7 +415,7 @@ function vDash(){const all=cards(),t=dk(),seen=all.filter(c=>S.marks[c.id]),mast
  h+='<section class="panel"><h2>최근 4주</h2><p class="muted">하루에 평가한 카드 수만큼 색이 진해져요.</p><div class="heat">';
  for(let i=27;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const l=S.log[dk(d)],n=l?l.r:0;h+='<span class="'+(n>=30?'l3':n>=10?'l2':n?'l1':'')+'" title="'+(d.getMonth()+1)+'/'+d.getDate()+' · '+n+'장"></span>'}
  return h+'</div></section>'}
-function vSettings(){const pr=prof();let h='<section class="panel"><h2>프로필</h2><div class="row" style="justify-content:space-between"><span style="font-size:18px">'+esc(pr.emoji)+' <b>'+esc(pr.name)+'</b></span><span class="row"><button class="btn" data-a="pedit" data-id="'+esc(pr.id)+'">편집</button><button class="btn" data-a="profiles">프로필 바꾸기</button></span></div><p class="muted" style="margin-top:8px">저장 상태: '+esc($('sync').textContent)+'</p></section><section class="panel"><h2>학습 계획</h2><p>'+forecast()+'</p>';
+function vSettings(){const pr=prof();let h='<section class="panel"><h2>프로필</h2><div class="row" style="justify-content:space-between"><span style="font-size:18px">'+esc(pr.emoji)+' <b>'+esc(pr.name)+'</b></span><span class="row"><button class="btn" data-a="pedit" data-id="'+esc(pr.id)+'">편집</button><button class="btn" data-a="profiles">프로필 바꾸기</button></span></div><p class="muted" style="margin-top:8px">저장 상태: '+esc($('sync').textContent)+'</p>'+(FIREBASE_CONFIG&&fcode?'<p class="muted">다른 기기에서도 같은 기록을 쓰려면, 그 기기에서 아래 링크를 한 번 열어 주세요.</p><button class="btn" data-a="famlink">기기 연결 링크 복사</button>':'')+'</section><section class="panel"><h2>학습 계획</h2><p>'+forecast()+'</p>';
  h+='<label class="f" for="pn">하루 새 문장 수</label><input id="pn" type="number" min="0" max="50" value="'+S.plan.newPerDay+'"><label class="f" for="pr">하루 최대 복습 수</label><input id="pr" type="number" min="5" max="300" value="'+S.plan.maxReview+'"><label class="f">공부하는 요일</label><div class="days">'+WD.map((w,i)=>'<button data-day="'+i+'" aria-pressed="'+S.plan.days.includes(i)+'">'+w+'</button>').join('')+'</div><label class="f" for="pg">목표일 (선택)</label><input id="pg" type="date" value="'+esc(S.plan.goal)+'"></section>';
  const opts=(tts?'<option value="__claude"'+(S.voice.name==='__claude'?' selected':'')+'>Claude 음성 (억양은 미국식일 수 있어요)</option>':'')+'<option value=""'+(!S.voice.name?' selected':'')+'>자동 (영국 영어 기기 음성)</option>'+voices.map(v=>'<option value="'+esc(v.name)+'"'+(v.name===S.voice.name?' selected':'')+'>'+esc(v.name)+' ('+esc(v.lang)+')</option>').join('');
  h+='<section class="panel"><h2>음성</h2><p class="muted">아이폰은 설정 → 손쉬운 사용 → 콘텐츠 말하기 → 음성에서 받은 영어 음성이 여기 나와요. "향상된 음성"을 받아 두면 더 자연스러워요.</p><label class="f" for="vv">음성</label><select id="vv">'+opts+'</select><label class="f" for="vr">속도 <span id="vrl">'+S.voice.rate.toFixed(2)+'×</span></label><input id="vr" type="range" min="0.6" max="1.4" step="0.05" value="'+S.voice.rate+'" style="width:100%"><label class="f" for="vp">반복 횟수</label><select id="vp">'+[1,2,3,5].map(n=>'<option'+(n===S.voice.repeat?' selected':'')+'>'+n+'</option>').join('')+'</select><label class="row" style="margin-top:12px"><input type="checkbox" id="va"'+(S.voice.auto?' checked':'')+'> 카드를 뒤집으면 자동으로 읽기</label><div class="row" style="margin-top:12px"><button class="btn" data-a="test">▶ 음성 들어보기</button></div></section>';
@@ -412,7 +427,7 @@ function profSave(id){const name=$('pnm').value.trim();if(!name){toast('이름�
  else{const nid='p'+Date.now().toString(36);P.list.push({id:nid,name,emoji});saveProfiles();close();openProfile(nid);toast(name+' 프로필을 만들었어요')}}
 let pendingP=null;
 function profDel(id){if(pendingP!==id){pendingP=id;toast('한 번 더 누르면 이 프로필과 기록이 지워져요');setTimeout(()=>pendingP=null,3000);return}
- P.list=P.list.filter(x=>x.id!==id);try{localStorage.removeItem(KEY+':'+id)}catch(e){}if(db&&uid)db.doc(docPath(id)).delete().catch(()=>{});saveProfiles();close();if(pid===id){pid=null;view='profiles'}render()}
+ P.list=P.list.filter(x=>x.id!==id);try{localStorage.removeItem(KEY+':'+id)}catch(e){}if(db&&paths)db.doc(docPath(id)).delete().catch(()=>{});saveProfiles();close();if(pid===id){pid=null;view='profiles'}render()}
 function render(anim){const pr=prof();$('who').textContent=pid?pr.emoji+' '+pr.name:'프로필';document.querySelector('.tabs').hidden=view==='profiles';document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===view));
  $('main').innerHTML=view==='profiles'?vProfiles():view==='study'?vStudy(anim):view==='weak'?vWeak():view==='list'?vList():view==='dash'?vDash():vSettings();markPlay(!!speakingId)}
 
@@ -445,6 +460,7 @@ document.addEventListener('click',e=>{const em=e.target.closest('[data-emo]');if
  e.stopPropagation();const id=a.dataset.id,c=id&&byId(id);
  switch(a.dataset.a){
   case 'flip':flip();break;
+  case 'famlink':navigator.clipboard.writeText(location.origin+location.pathname+'#k='+fcode).then(()=>toast('링크를 복사했어요. 가족 외에는 보내지 마세요'),()=>toast('복사가 안 돼요'));break;
   case 'profiles':stopSpeak();view='profiles';render();scrollTo(0,0);break;
   case 'pick':openProfile(id);break;
   case 'padd':profDlg(null);break;case 'pedit':profDlg(id);break;
